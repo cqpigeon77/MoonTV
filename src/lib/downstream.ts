@@ -9,7 +9,7 @@ interface ApiSearchItem {
   vod_remarks?: string;
   vod_play_url?: string;
   vod_class?: string;
-  vod_year?: string;
+  vod_year?: string | number;
   vod_content?: string;
   vod_douban_id?: number;
   type_name?: string;
@@ -82,7 +82,7 @@ export async function searchFromApi(
         source_name: apiName,
         class: item.vod_class,
         year: item.vod_year
-          ? item.vod_year.match(/\d{4}/)?.[0] || ''
+          ? String(item.vod_year).match(/\d{4}/)?.[0] || ''
           : 'unknown',
         desc: cleanHtmlTags(item.vod_content || ''),
         type_name: item.type_name,
@@ -155,7 +155,7 @@ export async function searchFromApi(
                 source_name: apiName,
                 class: item.vod_class,
                 year: item.vod_year
-                  ? item.vod_year.match(/\d{4}/)?.[0] || ''
+                  ? String(item.vod_year).match(/\d{4}/)?.[0] || ''
                   : 'unknown',
                 desc: cleanHtmlTags(item.vod_content || ''),
                 type_name: item.type_name,
@@ -261,7 +261,7 @@ export async function getDetailFromApi(
     source_name: apiSite.name,
     class: videoDetail.vod_class,
     year: videoDetail.vod_year
-      ? videoDetail.vod_year.match(/\d{4}/)?.[0] || ''
+      ? String(videoDetail.vod_year).match(/\d{4}/)?.[0] || ''
       : 'unknown',
     desc: cleanHtmlTags(videoDetail.vod_content),
     type_name: videoDetail.type_name,
