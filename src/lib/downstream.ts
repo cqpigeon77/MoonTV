@@ -2,6 +2,53 @@ import { API_CONFIG, ApiSite, getConfig } from '@/lib/config';
 import { SearchResult } from '@/lib/types';
 import { cleanHtmlTags } from '@/lib/utils';
 
+// 国内源直连（2026-12-31）：原 7 个源经家里 NAS 净化代理
+// filter.douzi.eu.org/f/<key> 转发，隧道/出口一断全站没资源。
+// 源本身是国内公开 CMS，云端服务端可直连，故在此把代理地址
+// 改写为上游直连，并把净化代理的成人过滤逻辑内嵌进来；
+// 后台源配置不用改，家里与隧道从链路中摘除。
+const DIRECT_UPSTREAMS: Record<string, string> = {
+  bfzy: 'https://app.bfzyapi.com/api.php/provide/vod',
+  ffzy: 'https://api.ffzyapi.com/api.php/provide/vod',
+  lzi: 'https://cj.lziapi.com/api.php/provide/vod',
+  modu: 'https://caiji.moduapi.cc/api.php/provide/vod',
+  shandian: 'https://sdzyapi.com/api.php/provide/vod',
+  suoni: 'https://suonizy.com/api.php/provide/vod',
+  zuid: 'https://api.zuidapi.com/api.php/provide/vod',
+};
+const FILTER_HOSTS = new Set(['filter.douzi.eu.org', 'filter.cqtvro.us.kg']);
+const ADULT_CLASS_WORDS = [
+  '伦理', '福利', '成人', '三级', '里番', '写真', '热舞', '两性',
+  '激情', '另类', '擦边', '有码', '无码', '制服诱惑', 'AV', '理论片',
+];
+const ADULT_TITLE_WORDS = [
+  '三级', '伦理', '无码', '有码', '乱伦', '强奸', '偷拍',
+  '情色', '色情', '女优', '里番',
+];
+
+function resolveApiBase(apiSite: ApiSite): { base: string; filtered: boolean } {
+  try {
+    const url = new URL(apiSite.api);
+    if (FILTER_HOSTS.has(url.hostname)) {
+      const key = url.pathname.split('/').filter(Boolean).pop() || apiSite.key;
+      const upstream = DIRECT_UPSTREAMS[key] || DIRECT_UPSTREAMS[apiSite.key];
+      if (upstream) return { base: upstream, filtered: true };
+    }
+  } catch {
+    // 地址解析失败时保持原样
+  }
+  return { base: apiSite.api, filtered: false };
+}
+
+function isAdultItem(item: ApiSearchItem): boolean {
+  const typeName = item.type_name || '';
+  const title = item.vod_name || '';
+  return (
+    ADULT_CLASS_WORDS.some((word) => typeName.includes(word)) ||
+    ADULT_TITLE_WORDS.some((word) => title.includes(word))
+  );
+}
+
 interface ApiSearchItem {
   vod_id: string;
   vod_name: string;
@@ -20,7 +67,13 @@ export async function searchFromApi(
   query: string
 ): Promise<SearchResult[]> {
   try {
-    const apiBaseUrl = apiSite.api;
+    const { base: apiBaseUrl, filtered } = resolveApiBase(apiSite);
+    if (
+      filtered &&
+      ADULT_TITLE_WORDS.some((word) => query.includes(word))
+    ) {
+      return [];
+    }
     const apiUrl =
       apiBaseUrl + API_CONFIG.search.path + encodeURIComponent(query);
     const apiName = apiSite.name;
@@ -50,7 +103,10 @@ export async function searchFromApi(
       return [];
     }
     // 处理第一页结果
-    const results = data.list.map((item: ApiSearchItem) => {
+    const firstPageList = filtered
+      ? data.list.filter((item: ApiSearchItem) => !isAdultItem(item))
+      : data.list;
+    const results = firstPageList.map((item: ApiSearchItem) => {
       let episodes: string[] = [];
 
       // 使用正则表达式从 vod_play_url 提取 m3u8 链接
@@ -131,7 +187,12 @@ export async function searchFromApi(
             if (!pageData || !pageData.list || !Array.isArray(pageData.list))
               return [];
 
-            return pageData.list.map((item: ApiSearchItem) => {
+            const pageList = filtered
+              ? pageData.list.filter(
+                  (item: ApiSearchItem) => !isAdultItem(item)
+                )
+              : pageData.list;
+            return pageList.map((item: ApiSearchItem) => {
               let episodes: string[] = [];
 
               // 使用正则表达式从 vod_play_url 提取 m3u8 链接
@@ -198,7 +259,8 @@ export async function getDetailFromApi(
     return handleSpecialSourceDetail(id, apiSite);
   }
 
-  const detailUrl = `${apiSite.api}${API_CONFIG.detail.path}${id}`;
+  const { base: apiBaseUrl, filtered } = resolveApiBase(apiSite);
+  const detailUrl = `${apiBaseUrl}${API_CONFIG.detail.path}${id}`;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 10000);
@@ -226,6 +288,9 @@ export async function getDetailFromApi(
   }
 
   const videoDetail = data.list[0];
+  if (filtered && isAdultItem(videoDetail)) {
+    throw new Error('获取到的详情内容无效');
+  }
   let episodes: string[] = [];
 
   // 处理播放源拆分
